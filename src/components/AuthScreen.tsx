@@ -4,7 +4,7 @@ import { Lock } from 'lucide-react';
 import { useLanguage } from '../LanguageContext';
 import { supabase } from '../supabase';
 
-export function AuthScreen() {
+export function AuthScreen({ onSkip }: { onSkip: () => void }) {
   const { t, lang } = useLanguage();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -69,6 +69,14 @@ export function AuthScreen() {
         >
           {submitting ? t('loading') : t('signIn')}
         </button>
+        <button
+          type="button"
+          onClick={onSkip}
+          className="w-full rounded-lg border border-slate-300 py-2.5 font-bold text-slate-600 hover:bg-slate-50"
+        >
+          {t('skip')}
+        </button>
+        <p className="text-center text-xs text-slate-500">{t('guestModeNotice')}</p>
       </form>
     </main>
   );

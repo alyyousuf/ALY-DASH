@@ -22,6 +22,7 @@ export default function App() {
   const [dataError, setDataError] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isGuest, setIsGuest] = useState(false);
   const [isCommandOpen, setIsCommandOpen] = useState(false);
   
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -31,6 +32,13 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const fetchData = useCallback(async () => {
+    if (!session) {
+      setCategories([]);
+      setItems([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setDataError(false);
     try {
@@ -43,7 +51,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [session]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -68,6 +76,13 @@ export default function App() {
 
   useEffect(() => {
     if (session) void fetchData();
+    else {
+      setCategories([]);
+      setItems([]);
+      setActiveItem(null);
+      setDataError(false);
+      setLoading(false);
+    }
   }, [session, fetchData]);
 
   useEffect(() => {
@@ -82,6 +97,7 @@ export default function App() {
   }, []);
 
   const handleUpdateItem = async (id: string, updates: Partial<Item>) => {
+    if (!session) return;
     try {
       setItems(prev => prev.map(item => item.id === id ? { ...item, ...updates } : item));
       if (activeItem?.id === id) {
@@ -96,6 +112,7 @@ export default function App() {
   };
 
   const handleUpdateCategory = async (id: string, name: string) => {
+    if (!session) return;
     try {
       setCategories(prev => prev.map(c => c.id === id ? { ...c, name } : c));
       await updateCategory(id, { name });
@@ -106,6 +123,7 @@ export default function App() {
   };
 
   const handleDeleteCategory = async (id: string) => {
+    if (!session) return;
     try {
       setCategories(prev => prev.filter(c => c.id !== id));
       // Optimistically remove items belonging to this category
@@ -120,6 +138,7 @@ export default function App() {
   };
 
   const handleReorderCategories = async (newCats: Category[]) => {
+    if (!session) return;
     setCategories(newCats);
     void Promise.all(newCats.map((category, order_index) =>
       updateCategory(category.id, { order_index })
@@ -130,6 +149,7 @@ export default function App() {
   };
 
   const handleReorderItems = async (newItems: Item[]) => {
+    if (!session) return;
     setItems(newItems);
     void Promise.all(newItems.map((item, order_index) =>
       updateItem(item.id, { order_index })
@@ -161,7 +181,14 @@ export default function App() {
     );
   }
 
-  if (!session) return <AuthScreen />;
+  if (!session && !isGuest) {
+    return (
+      <AuthScreen onSkip={() => {
+        setIsGuest(true);
+        setLoading(false);
+      }} />
+    );
+  }
 
   if (loading) {
     return (
@@ -199,8 +226,11 @@ export default function App() {
             activeItem={activeItem}
             onSelectItem={setActiveItem}
             onRefresh={fetchData}
-            isUnlocked
-            onLockToggle={() => { void handleSignOut(); }}
+            isUnlocked={Boolean(session)}
+            onLockToggle={() => {
+              if (session) void handleSignOut();
+              else setIsGuest(false);
+            }}
             isPinned={isSidebarPinned}
             setIsPinned={setIsSidebarPinned}
             onUpdateCategory={handleUpdateCategory}
@@ -218,10 +248,16 @@ export default function App() {
       )}
 
       <main className={`flex-1 flex flex-col min-w-0 bg-white z-10 transition-all duration-300 h-full ${!isFullscreen && !isSidebarPinned ? (lang === 'ar' ? 'mr-3' : 'ml-3') : ''}`}>
+        {isGuest && (
+          <div role="status" className="flex items-center justify-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+            <span>{t('guestModeNotice')}</span>
+            <button onClick={() => setIsGuest(false)} className="font-bold underline">{t('signIn')}</button>
+          </div>
+        )}
         <Workspace 
           activeItem={activeItem} 
           onUpdateItem={handleUpdateItem}
-          isUnlocked
+          isUnlocked={Boolean(session)}
           isFullscreen={isFullscreen}
           onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
         />

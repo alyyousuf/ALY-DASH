@@ -37,3 +37,5 @@ The workflow in `.github/workflows/pages.yml` builds and deploys the site when c
 Then enable **Settings → Pages → Build and deployment → GitHub Actions**. The project is configured for the repository URL `https://alyyousuf.github.io/ALY-DASH/`. The publishable anon key is intended for browser use; never add a service-role key to the site or repository. Never commit `.env.local`.
 
 The database migration restricts reads and writes to authenticated users listed in `public.dashboard_admins`. Apply it before using the live dashboard, disable public sign-ups, and provision the admin deliberately. GitHub Pages serves static files only: link previews load directly in an iframe (some websites block embedding), and the `/api` serverless functions in this repository are not deployed on Pages.
+
+The sign-in screen also offers a guest preview of the interface. Guest mode does not query or modify Supabase data.
