@@ -3,7 +3,7 @@ import type { Category, Item } from '../App';
 import { Folder, FileCode, FileText, Link as LinkIcon, Plus, Trash2, Search, Settings, Languages, Pin, PinOff, ChevronDown, ChevronLeft, Edit2, Image as ImageIcon, Cpu, Upload, ArrowUp, ArrowDown, LayoutTemplate } from 'lucide-react';
 import { useLanguage } from '../LanguageContext';
 import { parseNameColor, buildNameColor } from '../utils';
-import { apiFetch } from '../supabase';
+import { createCategory, createItem, deleteItem } from '../data';
 
 interface SidebarProps {
   categories: Category[];
@@ -51,19 +51,19 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
     if (!newCatName.trim()) return;
     
     const finalName = buildNameColor(newCatName.trim(), newCatColor);
-    await apiFetch('/api/categories', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      await createCategory({
         id: crypto.randomUUID(),
         name: finalName,
         order_index: categories.length
-      })
-    });
-    setNewCatName('');
-    setNewCatColor('');
-    setIsAddingCat(false);
-    onRefresh();
+      });
+      setNewCatName('');
+      setNewCatColor('');
+      setIsAddingCat(false);
+      onRefresh();
+    } catch (error) {
+      console.error('Error adding category:', error);
+    }
   };
 
   const handleAddItem = async (e: React.FormEvent, categoryId: string) => {
@@ -80,33 +80,33 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
     
     const finalName = buildNameColor(newItemName.trim(), newItemColor);
 
-    await apiFetch('/api/items', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      await createItem({
         id: crypto.randomUUID(),
         category_id: categoryId,
         name: finalName,
         type: newItemType,
         content: defaultContent,
         order_index: catItems.length
-      })
-    });
-    setNewItemName('');
-    setNewItemColor('');
-    setAddingItemTo(null);
-    onRefresh();
+      });
+      setNewItemName('');
+      setNewItemColor('');
+      setAddingItemTo(null);
+      onRefresh();
+    } catch (error) {
+      console.error('Error adding item:', error);
+    }
   };
 
   const handleDeleteItem = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (!confirm(t('deleteCatConfirm') || 'هل أنت متأكد من حذف هذا العنصر؟')) return;
-    await apiFetch('/api/items', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id })
-    });
-    onRefresh();
+    try {
+      await deleteItem(id);
+      onRefresh();
+    } catch (error) {
+      console.error('Error deleting item:', error);
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, categoryId: string) => {
@@ -122,19 +122,19 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
       const reader = new FileReader();
       reader.onload = async (ev) => {
         const content = JSON.stringify({ type: 'html', data: ev.target?.result });
-        await apiFetch('/api/items', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        try {
+          await createItem({
             id: crypto.randomUUID(),
             category_id: categoryId,
             name: fileName,
             type: 'html_app',
             content,
             order_index: catItems.length
-          })
-        });
-        onRefresh();
+          });
+          onRefresh();
+        } catch (error) {
+          console.error('Error uploading HTML app:', error);
+        }
       };
       reader.readAsText(file);
     } else if (ext === 'zip') {
@@ -142,19 +142,19 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
       reader.onload = async (ev) => {
         const base64 = (ev.target?.result as string).split(',')[1];
         const content = JSON.stringify({ type: 'zip', data: base64 });
-        await apiFetch('/api/items', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        try {
+          await createItem({
             id: crypto.randomUUID(),
             category_id: categoryId,
             name: fileName,
             type: 'html_app',
             content,
             order_index: catItems.length
-          })
-        });
-        onRefresh();
+          });
+          onRefresh();
+        } catch (error) {
+          console.error('Error uploading ZIP app:', error);
+        }
       };
       reader.readAsDataURL(file);
     }
@@ -385,7 +385,7 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
                               onClick={() => setNewItemType(type)}
                               className={`flex-1 min-w-[22%] py-1 text-[9px] rounded border ${newItemType === type ? 'bg-secondary/20 border-secondary text-secondary-light' : 'bg-primary border-primary-light text-slate-400'}`}
                             >
-                              {type === 'image' ? 'صور' : type === 'studio' ? 'استوديو' : t(type as any)}
+                              {type === 'image' ? 'صور' : type === 'studio' ? 'استوديو' : t(type)}
                             </button>
                           ))}
                         </div>

@@ -13,8 +13,10 @@ interface CommandPaletteProps {
 export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps) {
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selection, setSelection] = useState({ query: '', index: 0 });
   const inputRef = useRef<HTMLInputElement>(null);
+  const selectedIndex = selection.query === query ? selection.index : 0;
+  const setSelectedIndex = (index: number) => setSelection({ query, index });
 
   const filteredItems = items.filter(item => {
     const { name } = parseNameColor(item.name);
@@ -25,19 +27,16 @@ export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps
     inputRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') onClose();
+    if (filteredItems.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex(prev => (prev + 1) % filteredItems.length);
+      setSelectedIndex((selectedIndex + 1) % filteredItems.length);
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex(prev => (prev - 1 + filteredItems.length) % filteredItems.length);
+      setSelectedIndex((selectedIndex - 1 + filteredItems.length) % filteredItems.length);
     }
     if (e.key === 'Enter' && filteredItems[selectedIndex]) {
       e.preventDefault();
@@ -102,7 +101,7 @@ export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps
                     </div>
                     <span className="font-medium" style={{ color: color || undefined }}>{name}</span>
                     <span className="mr-auto text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
-                      {item.type === 'html_app' ? 'تطبيق/موقع' : item.type === 'studio' ? 'استوديو' : item.type === 'image' ? 'صور' : t(item.type as any)}
+                      {item.type === 'html_app' ? 'تطبيق/موقع' : item.type === 'studio' ? 'استوديو' : item.type === 'image' ? 'صور' : t(item.type)}
                     </span>
                   </div>
                 );

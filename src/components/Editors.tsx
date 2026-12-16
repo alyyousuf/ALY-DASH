@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Code2, List, ExternalLink, RefreshCw, Maximize, Minimize, Image as ImageIcon, Plus, X, Languages, Loader2 } from 'lucide-react';
 import { useLanguage } from '../LanguageContext';
-import { apiFetch } from '../supabase';
+import { translateText } from '../translation';
 
 // --- Code Editor ---
 export function CodeEditor({ content, onSave, isFullscreen, onToggleFullscreen }: { content: string, onSave: (c: string) => void, isFullscreen: boolean, onToggleFullscreen: () => void }) {
@@ -80,8 +80,10 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
   const [bgColor, setBgColor] = useState('#0d1f1f');
   const [textColor, setTextColor] = useState('#ffffff');
   const editorRef = useRef<HTMLDivElement>(null);
+  const onSaveRef = useRef(onSave);
 
-  useEffect(() => { onSave(JSON.stringify(tabs)); }, [tabs]);
+  useEffect(() => { onSaveRef.current = onSave; }, [onSave]);
+  useEffect(() => { onSaveRef.current(JSON.stringify(tabs)); }, [tabs]);
 
   const activeTab = tabs.find(t => t.id === activeTabId);
 
@@ -89,7 +91,7 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
     if (editorRef.current && activeTab && editorRef.current.innerHTML !== activeTab.html) {
       editorRef.current.innerHTML = activeTab.html;
     }
-  }, [activeTabId]);
+  }, [activeTabId, activeTab]);
 
   const handleInput = () => {
     if (editorRef.current) {
@@ -130,19 +132,11 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
     const toLang = isArabic ? 'en' : 'ar';
 
     try {
-      const res = await apiFetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, from: fromLang, to: toLang })
-      });
-      const data = await res.json();
-      if (data.translatedText) {
-        document.execCommand('insertText', false, data.translatedText);
-        handleInput();
-      } else {
-        alert(t('translationError'));
-      }
-    } catch (e) {
+      const translatedText = await translateText(text, fromLang, toLang);
+      document.execCommand('insertText', false, translatedText);
+      handleInput();
+    } catch (error) {
+      console.error('Error translating note selection:', error);
       alert(t('translationFailed'));
     }
   };
@@ -276,13 +270,14 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
     catch { return [{ id: '1', title: t('tab1'), url: content || '' }]; }
   });
   const [activeTabId, setActiveTabId] = useState(tabs[0]?.id);
-  const [inputUrl, setInputUrl] = useState('');
-  const [loadedProxy, setLoadedProxy] = useState<{ target: string; src: string } | null>(null);
+  const [urlInput, setUrlInput] = useState<{ tabId: string | undefined; value: string }>();
 
   const activeTab = tabs.find(t => t.id === activeTabId);
+  const inputUrl = urlInput?.tabId === activeTabId ? urlInput.value : activeTab?.url || '';
+  const onSaveRef = useRef(onSave);
 
-  useEffect(() => { onSave(JSON.stringify(tabs)); }, [tabs]);
-  useEffect(() => { setInputUrl(activeTab?.url || ''); }, [activeTabId, activeTab?.url]);
+  useEffect(() => { onSaveRef.current = onSave; }, [onSave]);
+  useEffect(() => { onSaveRef.current(JSON.stringify(tabs)); }, [tabs]);
 
   const handleLoad = (e: React.FormEvent) => {
     e.preventDefault();
@@ -325,40 +320,6 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
     return () => window.removeEventListener('message', handleMessage);
   }, [t]);
 
-  useEffect(() => {
-    const target = activeTab?.url;
-    if (!target) return;
-
-    let cancelled = false;
-    let objectUrl: string | undefined;
-    apiFetch(`/api/proxy?url=${encodeURIComponent(target)}`)
-      .then(response => {
-        if (!response.ok) throw new Error(`Proxy request failed: ${response.status}`);
-        return response.blob();
-      })
-      .then(blob => {
-        objectUrl = URL.createObjectURL(blob);
-        if (cancelled) {
-          URL.revokeObjectURL(objectUrl);
-          return;
-        }
-        setLoadedProxy({ target, src: objectUrl });
-      })
-      .catch(error => {
-        if (!cancelled) {
-          console.error('Error loading link preview:', error);
-          setLoadedProxy({ target, src: '' });
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [activeTab?.url]);
-
-  const proxyUrl = loadedProxy && activeTab?.url === loadedProxy.target ? loadedProxy.src : '';
-
   return (
     <div className="flex flex-col h-full bg-slate-100 relative">
       {isFullscreen && (
@@ -390,7 +351,7 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
           <input
             type="text"
             value={inputUrl}
-            onChange={e => setInputUrl(e.target.value)}
+            onChange={e => setUrlInput({ tabId: activeTabId, value: e.target.value })}
             placeholder={t('linkPlaceholder')}
             className="flex-1 bg-slate-100 border border-slate-200 rounded-full px-4 py-1.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-secondary/50 focus:border-secondary transition-all text-left"
             dir="ltr"
@@ -403,8 +364,8 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
       )}
 
       <div className="flex-1 relative bg-white">
-        {proxyUrl ? (
-          <iframe src={proxyUrl} className="w-full h-full border-none absolute inset-0 bg-white" title="link-viewer" sandbox="allow-scripts allow-forms allow-popups" />
+        {activeTab?.url ? (
+          <iframe src={activeTab.url} className="w-full h-full border-none absolute inset-0 bg-white" title="link-viewer" sandbox="allow-scripts allow-forms allow-popups" />
         ) : (
           <div className="flex h-full items-center justify-center text-slate-400 text-sm">{t('enterLink')}</div>
         )}
@@ -426,10 +387,15 @@ export function TranslationViewer({ content, onSave, isFullscreen, onToggleFulls
     if (!source.trim()) return;
     setLoading(true);
     try {
-      const res = await apiFetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: source, from: fromLang, to: toLang }) });
-      const data = await res.json();
-      if (data.translatedText) { setTranslated(data.translatedText); onSave(source); }
-    } catch (e) { alert(t('translationError')); } finally { setLoading(false); }
+      const result = await translateText(source, fromLang, toLang);
+      setTranslated(result);
+      onSave(source);
+    } catch (error) {
+      console.error('Error translating text:', error);
+      alert(t('translationError'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -493,26 +459,18 @@ export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { c
           setSrcDoc(parsed.data);
           setLoading(false);
         } else if (parsed.type === 'zip') {
-          if (!window.JSZip) {
-            await new Promise(r => {
-              const s = document.createElement('script');
-              s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
-              s.onload = r;
-              document.head.appendChild(s);
-            });
-          }
-          
-          const zip = await window.JSZip.loadAsync(parsed.data, { base64: true });
+          const { default: JSZip } = await import('jszip');
+          const zip = await JSZip.loadAsync(parsed.data, { base64: true });
           let indexHtml = '';
           const files: Record<string, string> = {};
           
           for (const [path, file] of Object.entries(zip.files)) {
-            if ((file as any).dir) continue;
-            const blob = await (file as any).async('blob');
+            if (file.dir) continue;
+            const blob = await file.async('blob');
             const url = URL.createObjectURL(blob);
             files[path] = url;
             if ((path === 'index.html' || path.endsWith('/index.html')) && !indexHtml) {
-              indexHtml = await (file as any).async('text');
+              indexHtml = await file.async('text');
             }
           }
           
@@ -529,8 +487,8 @@ export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { c
           }
           setLoading(false);
         }
-      } catch (e) {
-        console.error(e);
+      } catch (error) {
+        console.error('Error loading HTML app:', error);
         setSrcDoc('<h1>حدث خطأ في عرض الملف</h1>');
         setLoading(false);
       }

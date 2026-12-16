@@ -6,11 +6,50 @@ import {
   Maximize, Minimize
 } from 'lucide-react';
 
+type JobStatus = 'QUEUED' | 'GENERATING' | 'UPSCALING' | 'ANALYZING' | 'REVIEW' | 'READY' | 'REJECTED';
+type StockConfig = { resolution: string };
+type StockMetadata = {
+  title?: string;
+  description?: string;
+  keywords?: string[];
+  quality_score?: number;
+  stock_score?: number;
+  issues_detected?: string[];
+  actions_applied?: string[];
+};
+type StockJob = {
+  id: string;
+  filename: string;
+  prompt: string;
+  config: StockConfig;
+  status: JobStatus;
+  progress: number;
+  createdAt: string;
+  url: string;
+  isUpload?: boolean;
+  metadata?: StockMetadata;
+};
+type PiexifApi = {
+  ImageIFD: {
+    XResolution: number;
+    YResolution: number;
+    ResolutionUnit: number;
+    ImageDescription: number;
+    Software: number;
+  };
+  dump: (exif: Record<string, unknown>) => string;
+  insert: (exifBytes: string, image: string) => string;
+};
+type ZipFile = {
+  file: (name: string, data: string, options?: { base64?: boolean }) => void;
+  generateAsync: (options: { type: 'blob' }) => Promise<Blob>;
+};
+
 declare global {
   interface Window {
-    piexif: any;
-    JSZip: any;
-    saveAs: any;
+    piexif?: PiexifApi;
+    JSZip?: new () => ZipFile;
+    saveAs?: (data: Blob, filename: string) => void;
   }
 }
 
@@ -40,7 +79,7 @@ Return ONLY a valid JSON object with:
 - "issues_detected": Array of strings in Arabic if guidelines are violated (e.g., "تشوه في الأصابع", "ضبابية وفقدان للحدة", "تشوه في المنظور"). Empty array if perfect.
 `;
 
-const fetchWithRetry = async (url: string, options: any, retries = 5) => {
+const fetchWithRetry = async (url: string, options: RequestInit, retries = 5) => {
   const delays = [1000, 2000, 4000, 8000, 16000];
   for (let i = 0; i < retries; i++) {
     try {
@@ -63,7 +102,7 @@ const fetchWithRetry = async (url: string, options: any, retries = 5) => {
 export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFullscreen: boolean, onToggleFullscreen: () => void }) {
   const apiKey = localStorage.getItem('gemini_api_key') || "";
   const [activeTab, setActiveTab] = useState('generate');
-  const [jobs, setJobs] = useState<any[]>([]);
+  const [jobs, setJobs] = useState<StockJob[]>([]);
   const [systemStats, setSystemStats] = useState({ gpu: 0, vram: 12, ram: 32, cpu: 5 });
 
   useEffect(() => {
@@ -81,7 +120,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
   }, []);
 
   useEffect(() => {
-    const processJob = async (job: any) => {
+    const processJob = async (job: StockJob) => {
       if (!apiKey) {
         alert("يرجى إدخال مفتاح Gemini API في الإعدادات أولاً لتشغيل الاستوديو.");
         setJobs(prev => prev.map(j => j.id === job.id ? { ...j, status: 'REJECTED', progress: 0, metadata: { issues_detected: ["مفتاح API مفقود"], quality_score: 0, stock_score: 0 } } : j));
@@ -144,7 +183,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
            throw new Error("تم حظر التقييم لأسباب تتعلق بالسلامة أو سياسة الاستخدام.");
         }
 
-        let metadata;
+        let metadata: StockMetadata;
         try {
           const rawText = metaData.candidates[0].content.parts[0].text;
           const match = rawText.match(/\{[\s\S]*\}/);
@@ -170,13 +209,14 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
           metadata: { ...metadata, actions_applied: [job.isUpload ? "AI_Vision_Tagging" : "Imagen_Quality_Enhanced", "Freepik_Policy_Check", "Sharpness_Filter"] } 
         } : j));
 
-      } catch (e: any) {
-        console.error("Job Processing Error:", e);
+      } catch (error: unknown) {
+        console.error("Job Processing Error:", error);
         let errorMsg = "حدث خطأ غير معروف في الخادم";
-        if (e.message.includes("400") || e.message.includes("policy")) {
+        const message = error instanceof Error ? error.message : '';
+        if (message.includes("400") || message.includes("policy")) {
            errorMsg = "تم رفض البرومبت بسبب سياسات المحتوى (Safety Policy)";
-        } else if (e.message) {
-           errorMsg = "خطأ في التوليد: " + e.message.substring(0, 60);
+        } else if (message) {
+           errorMsg = "خطأ في التوليد: " + message.substring(0, 60);
         }
 
         setJobs(prev => prev.map(j => j.id === job.id ? { 
@@ -195,12 +235,12 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
     }
   }, [jobs, apiKey]);
 
-  const handleAddJobs = (promptsText: string, countPerPrompt: number, config: any, baseFilename: string) => {
+  const handleAddJobs = (promptsText: string, countPerPrompt: number, config: StockConfig, baseFilename: string) => {
     const promptsList = promptsText.split('\n\n').filter(p => p.trim());
-    let newJobs: any[] = [];
+    const newJobs: StockJob[] = [];
     
     let startIndex = jobs.reduce((max, job) => {
-      const num = parseInt(job.filename?.split('_').pop());
+      const num = parseInt(job.filename?.split('_').pop() ?? '', 10);
       return !isNaN(num) && num > max ? num : max;
     }, 0) + 1;
     
@@ -222,7 +262,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
     setJobs([...jobs, ...newJobs]);
   };
 
-  const updateJobStatus = (id: string, newStatus: string) => {
+  const updateJobStatus = (id: string, newStatus: JobStatus) => {
     setJobs(jobs.map(j => j.id === id ? { ...j, status: newStatus } : j));
   };
 
@@ -230,7 +270,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
     setJobs(jobs.filter(j => j.id !== id));
   };
 
-  const downloadReport = (job: any) => {
+  const downloadReport = (job: StockJob) => {
     const report = {
       filename: `${job.filename}.jpg`,
       prompt: job.prompt,
@@ -246,7 +286,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
     a.click();
   };
 
-  const convertToJpegAndInjectExif = async (job: any): Promise<string> => {
+  const convertToJpegAndInjectExif = async (job: StockJob): Promise<string> => {
     return new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = "Anonymous"; 
@@ -278,7 +318,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
         
         if (window.piexif && job.metadata) {
           try {
-            const zeroth: any = {};
+            const zeroth: Record<number, string | number[] | number> = {};
             zeroth[window.piexif.ImageIFD.XResolution] = [300, 1];
             zeroth[window.piexif.ImageIFD.YResolution] = [300, 1];
             zeroth[window.piexif.ImageIFD.ResolutionUnit] = 2;
@@ -304,7 +344,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
     });
   };
 
-  const downloadSingleImage = async (job: any) => {
+  const downloadSingleImage = async (job: StockJob) => {
     const finalJpeg = await convertToJpegAndInjectExif(job);
     const a = document.createElement('a');
     a.href = finalJpeg;
@@ -321,18 +361,19 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
     const zip = new window.JSZip();
     let csvContent = "Filename,Title,Description,Keywords\n";
 
-    for (let job of readyJobs) {
+    for (const job of readyJobs) {
       const finalJpeg = await convertToJpegAndInjectExif(job);
       const base64Data = finalJpeg.replace(/^data:image\/jpeg;base64,/, "");
       const filename = `${job.filename}.jpg`;
       zip.file(filename, base64Data, {base64: true});
-      const keywords = job.metadata.keywords.join(',');
-      csvContent += `${filename},"${job.metadata.title}","${job.metadata.description}","${keywords}"\n`;
+      const metadata = job.metadata ?? {};
+      const keywords = metadata.keywords?.join(',') ?? '';
+      csvContent += `${filename},"${metadata.title ?? ''}","${metadata.description ?? ''}","${keywords}"\n`;
     }
     
     zip.file("metadata_freepik.csv", csvContent);
     const content = await zip.generateAsync({type:"blob"});
-    window.saveAs(content, "AI_Stock_Studio_Batch.zip");
+    window.saveAs?.(content, "AI_Stock_Studio_Batch.zip");
   };
 
   const UploadView = () => {
@@ -341,8 +382,8 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
 
     const handleFiles = (files: FileList | null) => {
       if (!files) return;
-      let startIndex = jobs.reduce((max, job) => {
-        const num = parseInt(job.filename?.split('_').pop());
+      const startIndex = jobs.reduce((max, job) => {
+        const num = parseInt(job.filename?.split('_').pop() ?? '', 10);
         return !isNaN(num) && num > max ? num : max;
       }, 0) + 1;
 
@@ -350,7 +391,9 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
         if (!file.type.startsWith('image/')) return;
         
         const reader = new FileReader();
-        reader.onload = (e) => {
+        reader.onload = (event) => {
+          const result = event.target?.result;
+          if (typeof result !== 'string') return;
           setJobs(prev => [...prev, {
             id: `img_${Date.now()}_${index}`,
             filename: `Upload_${String(startIndex + index).padStart(3, '0')}`,
@@ -360,7 +403,7 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
             progress: 0,
             isUpload: true,
             createdAt: new Date().toISOString(),
-            url: e.target?.result
+            url: result
           }]);
         };
         reader.readAsDataURL(file);
@@ -437,10 +480,10 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
         setIsGeneratingPrompt(false);
     };
 
-    const handleScroll = (e: any) => {
+    const handleScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
       if (backdropRef.current) {
-        backdropRef.current.scrollTop = e.target.scrollTop;
-        backdropRef.current.scrollLeft = e.target.scrollLeft;
+        backdropRef.current.scrollTop = e.currentTarget.scrollTop;
+        backdropRef.current.scrollLeft = e.currentTarget.scrollLeft;
       }
     };
 
@@ -577,8 +620,8 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
                 <div className="flex-1">
                   <div className="flex justify-between mb-2">
                     <span className="font-medium text-sm text-slate-300 truncate w-64">{job.prompt}</span>
-                    <span className={`text-xs px-2 py-1 rounded font-bold ${(STATUS_MAP as any)[job.status].bg} ${(STATUS_MAP as any)[job.status].color}`}>
-                      {(STATUS_MAP as any)[job.status].label}
+                    <span className={`text-xs px-2 py-1 rounded font-bold ${STATUS_MAP[job.status].bg} ${STATUS_MAP[job.status].color}`}>
+                      {STATUS_MAP[job.status].label}
                     </span>
                   </div>
                   <div className="w-full bg-slate-800 rounded-full h-2.5">
@@ -633,8 +676,8 @@ export function AIStockStudioViewer({ isFullscreen, onToggleFullscreen }: { isFu
 
                   <div className="text-xs text-slate-300 mb-4 bg-slate-900 p-2 rounded">
                     <strong className="text-slate-500 block mb-1">ملاحظات الفحص:</strong>
-                    {job.metadata?.issues_detected?.length > 0 
-                      ? <span className="text-orange-400">{job.metadata.issues_detected.join('، ')}</span>
+                    {(job.metadata?.issues_detected?.length ?? 0) > 0
+                      ? <span className="text-orange-400">{job.metadata?.issues_detected?.join('، ')}</span>
                       : <span className="text-green-400">لا يوجد أخطاء - مطابقة لسياسات Freepik</span>}
                   </div>
 

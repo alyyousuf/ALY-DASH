@@ -1,14 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Key, Settings, Globe } from 'lucide-react';
 import { useLanguage } from '../LanguageContext';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { t, lang, setLang } = useLanguage();
-  const [geminiKey, setGeminiKey] = useState('');
-
-  useEffect(() => {
-    setGeminiKey(localStorage.getItem('gemini_api_key') || '');
-  }, []);
+  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('gemini_api_key') || '');
 
   const handleSave = () => {
     localStorage.setItem('gemini_api_key', geminiKey);

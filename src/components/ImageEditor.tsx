@@ -223,7 +223,7 @@ export function BackgroundRemoverViewer({ content, onSave, isFullscreen, onToggl
                   onLoad={(e) => {
                     const { naturalWidth, naturalHeight } = e.currentTarget;
                     setCrop({ unit: '%', width: 100, height: 100, x: 0, y: 0 });
-                    setCompletedCrop({ unit: 'px', width: naturalWidth, height: naturalHeight, x: 0, y: 0 } as any);
+                    setCompletedCrop({ unit: 'px', width: naturalWidth, height: naturalHeight, x: 0, y: 0 });
                   }}
                 />
               </ReactCrop>

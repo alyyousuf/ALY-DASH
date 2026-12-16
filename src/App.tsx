@@ -6,7 +6,8 @@ import { SettingsModal } from './components/SettingsModal';
 import { AuthScreen } from './components/AuthScreen';
 import { Loader2 } from 'lucide-react';
 import { useLanguage } from './LanguageContext';
-import { apiFetch, supabase } from './supabase';
+import { supabase } from './supabase';
+import { deleteCategory, listCategories, listItems, updateCategory, updateItem } from './data';
 import type { Session } from '@supabase/supabase-js';
 
 export type Category = { id: string; name: string; order_index: number };
@@ -18,6 +19,7 @@ export default function App() {
   const [items, setItems] = useState<Item[]>([]);
   const [activeItem, setActiveItem] = useState<Item | null>(null);
   const [loading, setLoading] = useState(true);
+  const [dataError, setDataError] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isCommandOpen, setIsCommandOpen] = useState(false);
@@ -30,18 +32,14 @@ export default function App() {
 
   const fetchData = useCallback(async () => {
     setLoading(true);
+    setDataError(false);
     try {
-      const [catRes, itemRes] = await Promise.all([
-        apiFetch('/api/categories'),
-        apiFetch('/api/items')
-      ]);
-      if (!catRes.ok || !itemRes.ok) throw new Error('Failed to load dashboard data');
-      const cats = await catRes.json();
-      const itms = await itemRes.json();
+      const [cats, itms] = await Promise.all([listCategories(), listItems()]);
       setCategories(cats || []);
       setItems(itms || []);
     } catch (error) {
       console.error('Error fetching data:', error);
+      setDataError(true);
     } finally {
       setLoading(false);
     }
@@ -90,12 +88,7 @@ export default function App() {
         setActiveItem(prev => prev ? { ...prev, ...updates } : null);
       }
 
-      const response = await apiFetch('/api/items', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, ...updates })
-      });
-      if (!response.ok) throw new Error('Failed to update item');
+      await updateItem(id, updates);
     } catch (error) {
       console.error('Error updating item:', error);
       fetchData();
@@ -105,12 +98,7 @@ export default function App() {
   const handleUpdateCategory = async (id: string, name: string) => {
     try {
       setCategories(prev => prev.map(c => c.id === id ? { ...c, name } : c));
-      const response = await apiFetch('/api/categories', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, name })
-      });
-      if (!response.ok) throw new Error('Failed to update category');
+      await updateCategory(id, { name });
     } catch (error) {
       console.error('Error updating category:', error);
       fetchData();
@@ -124,12 +112,7 @@ export default function App() {
       setItems(prev => prev.filter(i => i.category_id !== id));
       if (activeItem?.category_id === id) setActiveItem(null);
 
-      const response = await apiFetch('/api/categories', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id })
-      });
-      if (!response.ok) throw new Error('Failed to delete category');
+      await deleteCategory(id);
     } catch (error) {
       console.error('Error deleting category:', error);
       fetchData();
@@ -138,16 +121,22 @@ export default function App() {
 
   const handleReorderCategories = async (newCats: Category[]) => {
     setCategories(newCats);
-    void Promise.all(newCats.map((c, i) => 
-      apiFetch('/api/categories', { method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: c.id, order_index: i }) })
-    )).catch(error => console.error('Error reordering categories:', error));
+    void Promise.all(newCats.map((category, order_index) =>
+      updateCategory(category.id, { order_index })
+    )).catch(error => {
+      console.error('Error reordering categories:', error);
+      void fetchData();
+    });
   };
 
   const handleReorderItems = async (newItems: Item[]) => {
     setItems(newItems);
-    void Promise.all(newItems.map((item, i) => 
-      apiFetch('/api/items', { method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: item.id, order_index: i }) })
-    )).catch(error => console.error('Error reordering items:', error));
+    void Promise.all(newItems.map((item, order_index) =>
+      updateItem(item.id, { order_index })
+    )).catch(error => {
+      console.error('Error reordering items:', error);
+      void fetchData();
+    });
   };
 
   const handleSignOut = async () => {
@@ -178,6 +167,17 @@ export default function App() {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (dataError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 p-6 text-center" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+        <p role="alert" className="text-slate-700">{t('loadDataFailed')}</p>
+        <button onClick={() => { void fetchData(); }} className="rounded-lg bg-primary px-5 py-2 font-bold text-white">
+          {t('retry')}
+        </button>
       </div>
     );
   }
