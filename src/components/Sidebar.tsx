@@ -1,16 +1,14 @@
 import React, { useState } from 'react';
 import type { Category, Item } from '../App';
-import { Folder, FileCode, FileText, Link as LinkIcon, Plus, Trash2, Search, Settings, Languages, Pin, PinOff, ChevronDown, ChevronLeft, Edit2, Image as ImageIcon, Cpu, Upload, ArrowUp, ArrowDown, LayoutTemplate } from 'lucide-react';
+import { Folder, FileCode, FileText, Link as LinkIcon, Plus, Trash2, Search, Settings, Languages, Pin, PinOff, ChevronDown, ChevronLeft, Edit2, Image as ImageIcon, Upload, ArrowUp, ArrowDown, LayoutTemplate, PenTool } from 'lucide-react';
 import { useLanguage } from '../LanguageContext';
 import { parseNameColor, buildNameColor } from '../utils';
-import { createCategory, createItem, deleteItem } from '../data';
 
 interface SidebarProps {
   categories: Category[];
   items: Item[];
   activeItem: Item | null;
   onSelectItem: (item: Item) => void;
-  onRefresh: () => void;
   isUnlocked: boolean;
   onLockToggle: () => void;
   isPinned: boolean;
@@ -20,9 +18,12 @@ interface SidebarProps {
   onOpenSettings: () => void;
   onReorderCategories: (cats: Category[]) => void;
   onReorderItems: (items: Item[]) => void;
+  onAddCategory: (cat: Category) => void;
+  onAddItem: (item: Item) => void;
+  onDeleteItem: (id: string) => void;
 }
 
-export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh, isUnlocked, onLockToggle, isPinned, setIsPinned, onUpdateCategory, onDeleteCategory, onOpenSettings, onReorderCategories, onReorderItems }: SidebarProps) {
+export function Sidebar({ categories, items, activeItem, onSelectItem, isUnlocked, onLockToggle, isPinned, setIsPinned, onUpdateCategory, onDeleteCategory, onOpenSettings, onReorderCategories, onReorderItems, onAddCategory, onAddItem, onDeleteItem }: SidebarProps) {
   const { t } = useLanguage();
   const [isAddingCat, setIsAddingCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -31,7 +32,7 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
   const [addingItemTo, setAddingItemTo] = useState<string | null>(null);
   const [newItemName, setNewItemName] = useState('');
   const [newItemColor, setNewItemColor] = useState('');
-  const [newItemType, setNewItemType] = useState<'code' | 'note' | 'link' | 'translation' | 'image' | 'studio'>('note');
+  const [newItemType, setNewItemType] = useState<'code' | 'note' | 'link' | 'html_app'>('code');
   
   const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
@@ -46,70 +47,99 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
     setCollapsedCats(newSet);
   };
 
-  const handleAddCategory = async (e: React.FormEvent) => {
+  const handleAddCategory = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
     
     const finalName = buildNameColor(newCatName.trim(), newCatColor);
-    try {
-      await createCategory({
-        id: crypto.randomUUID(),
-        name: finalName,
-        order_index: categories.length
-      });
-      setNewCatName('');
-      setNewCatColor('');
-      setIsAddingCat(false);
-      onRefresh();
-    } catch (error) {
-      console.error('Error adding category:', error);
-    }
+    onAddCategory({
+      id: crypto.randomUUID(),
+      name: finalName,
+      order_index: categories.length
+    });
+    setNewCatName('');
+    setNewCatColor('');
+    setIsAddingCat(false);
   };
 
-  const handleAddItem = async (e: React.FormEvent, categoryId: string) => {
+  const handleAddItem = (e: React.FormEvent, categoryId: string) => {
     e.preventDefault();
     if (!newItemName.trim()) return;
 
     const catItems = items.filter(i => i.category_id === categoryId);
     let defaultContent = '';
-    if (newItemType === 'code') defaultContent = '<h1>مرحباً بالعالم</h1>';
-    if (newItemType === 'note') defaultContent = JSON.stringify([{id: Date.now().toString(), title: t('general'), html: ''}]);
-    if (newItemType === 'link') defaultContent = JSON.stringify([{id: Date.now().toString(), title: t('tab1'), url: ''}]);
-    if (newItemType === 'image') defaultContent = '';
-    if (newItemType === 'studio') defaultContent = '';
+    if (newItemType === 'code') {
+      defaultContent = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>body { font-family: 'Cairo', sans-serif; }</style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+  <div id="root"></div>
+  <script type="text/babel">
+    function App() {
+      return (
+        <div className="p-8 max-w-xl mx-auto text-center mt-12 bg-white rounded-2xl shadow-sm border border-slate-200">
+          <h1 className="text-2xl font-bold text-slate-800 mb-2">مكون React جديد</h1>
+          <p className="text-slate-500 mb-4">يمكنك لصق كود React الخاص بك هنا وسيعمل فورياً داخل اللوحة.</p>
+        </div>
+      );
+    }
+    ReactDOM.render(<App />, document.getElementById('root'));
+  </script>
+</body>
+</html>`;
+    } else if (newItemType === 'note') {
+      defaultContent = JSON.stringify([{ id: Date.now().toString(), title: 'ملاحظة جديدة', html: '<h2>ملاحظة جديدة</h2><p>اكتب أو الصق نصك/كودك هنا...</p>' }]);
+    } else if (newItemType === 'link') {
+      defaultContent = JSON.stringify([{ id: Date.now().toString(), title: 'Google', url: 'https://www.google.com' }]);
+    } else if (newItemType === 'html_app') {
+      defaultContent = JSON.stringify({
+        type: 'html',
+        data: `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; }
+    iframe { width: 100%; height: 100%; border: none; }
+  </style>
+</head>
+<body>
+  <iframe src="https://wikipedia.org" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+</body>
+</html>`
+      });
+    }
     
     const finalName = buildNameColor(newItemName.trim(), newItemColor);
+    onAddItem({
+      id: crypto.randomUUID(),
+      category_id: categoryId,
+      name: finalName,
+      type: newItemType,
+      content: defaultContent,
+      order_index: catItems.length
+    });
 
-    try {
-      await createItem({
-        id: crypto.randomUUID(),
-        category_id: categoryId,
-        name: finalName,
-        type: newItemType,
-        content: defaultContent,
-        order_index: catItems.length
-      });
-      setNewItemName('');
-      setNewItemColor('');
-      setAddingItemTo(null);
-      onRefresh();
-    } catch (error) {
-      console.error('Error adding item:', error);
-    }
+    setNewItemName('');
+    setNewItemColor('');
+    setAddingItemTo(null);
   };
 
-  const handleDeleteItem = async (e: React.MouseEvent, id: string) => {
+  const handleDeleteItem = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (!confirm(t('deleteCatConfirm') || 'هل أنت متأكد من حذف هذا العنصر؟')) return;
-    try {
-      await deleteItem(id);
-      onRefresh();
-    } catch (error) {
-      console.error('Error deleting item:', error);
-    }
+    onDeleteItem(id);
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, categoryId: string) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, categoryId: string) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -120,41 +150,31 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
 
     if (ext === 'html') {
       const reader = new FileReader();
-      reader.onload = async (ev) => {
+      reader.onload = (ev) => {
         const content = JSON.stringify({ type: 'html', data: ev.target?.result });
-        try {
-          await createItem({
-            id: crypto.randomUUID(),
-            category_id: categoryId,
-            name: fileName,
-            type: 'html_app',
-            content,
-            order_index: catItems.length
-          });
-          onRefresh();
-        } catch (error) {
-          console.error('Error uploading HTML app:', error);
-        }
+        onAddItem({
+          id: crypto.randomUUID(),
+          category_id: categoryId,
+          name: fileName,
+          type: 'html_app',
+          content,
+          order_index: catItems.length
+        });
       };
       reader.readAsText(file);
     } else if (ext === 'zip') {
       const reader = new FileReader();
-      reader.onload = async (ev) => {
+      reader.onload = (ev) => {
         const base64 = (ev.target?.result as string).split(',')[1];
         const content = JSON.stringify({ type: 'zip', data: base64 });
-        try {
-          await createItem({
-            id: crypto.randomUUID(),
-            category_id: categoryId,
-            name: fileName,
-            type: 'html_app',
-            content,
-            order_index: catItems.length
-          });
-          onRefresh();
-        } catch (error) {
-          console.error('Error uploading ZIP app:', error);
-        }
+        onAddItem({
+          id: crypto.randomUUID(),
+          category_id: categoryId,
+          name: fileName,
+          type: 'html_app',
+          content,
+          order_index: catItems.length
+        });
       };
       reader.readAsDataURL(file);
     }
@@ -214,7 +234,7 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
       case 'link': return <LinkIcon className="w-4 h-4 text-emerald-400" />;
       case 'translation': return <Languages className="w-4 h-4 text-purple-400" />;
       case 'image': return <ImageIcon className="w-4 h-4 text-cyan-400" />;
-      case 'studio': return <Cpu className="w-4 h-4 text-indigo-400" />;
+      case 'calligraphy': return <PenTool className="w-4 h-4 text-amber-400" />;
       case 'html_app': return <LayoutTemplate className="w-4 h-4 text-orange-400" />;
       default: return <FileText className="w-4 h-4" />;
     }
@@ -377,17 +397,31 @@ export function Sidebar({ categories, items, activeItem, onSelectItem, onRefresh
                             className="w-full bg-primary border border-primary-light rounded px-2 py-1 text-[11px] text-white focus:outline-none focus:border-secondary"
                           />
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(['note', 'code', 'link', 'translation', 'image', 'studio'] as const).map(type => (
-                            <button
-                              key={type}
-                              type="button"
-                              onClick={() => setNewItemType(type)}
-                              className={`flex-1 min-w-[22%] py-1 text-[9px] rounded border ${newItemType === type ? 'bg-secondary/20 border-secondary text-secondary-light' : 'bg-primary border-primary-light text-slate-400'}`}
-                            >
-                              {type === 'image' ? 'صور' : type === 'studio' ? 'استوديو' : t(type)}
-                            </button>
-                          ))}
+                        <div className="grid grid-cols-2 gap-1 my-0.5">
+                          {[
+                            { id: 'code', label: 'كود React', icon: FileCode },
+                            { id: 'note', label: 'كود / نص', icon: FileText },
+                            { id: 'link', label: 'رابط خارجي', icon: LinkIcon },
+                            { id: 'html_app', label: 'تضمين iFrame', icon: LayoutTemplate }
+                          ].map(mode => {
+                            const isSelected = newItemType === mode.id;
+                            const Icon = mode.icon;
+                            return (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() => setNewItemType(mode.id as 'code' | 'note' | 'link' | 'html_app')}
+                                className={`flex items-center gap-1.5 px-2 py-1.5 rounded text-[10px] font-bold border transition-all text-right ${
+                                  isSelected
+                                    ? 'bg-secondary/20 border-secondary text-secondary-light shadow-xs'
+                                    : 'bg-primary border-primary-light text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                                }`}
+                              >
+                                <Icon className={`w-3 h-3 shrink-0 ${isSelected ? 'text-secondary' : 'text-slate-400'}`} />
+                                <span className="truncate">{mode.label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                         <div className="flex gap-1 mt-0.5">
                           <button type="submit" className="flex-1 bg-secondary hover:bg-secondary-dark text-primary font-bold text-[10px] py-1 rounded transition-colors">{t('add')}</button>

@@ -1,4 +1,4 @@
-import { authenticateRequest } from './_supabase.js';
+import supabase from './_supabase.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -7,9 +7,6 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end();
 
   try {
-    const supabase = await authenticateRequest(req, res);
-    if (!supabase) return;
-
     if (req.method === 'GET') {
       const { data, error } = await supabase.from('aly_categories').select('*').order('order_index', { ascending: true });
       if (error) throw error;

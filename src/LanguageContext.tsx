@@ -33,7 +33,6 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// The provider and its context hook are intentionally colocated.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useLanguage() {
   const context = useContext(LanguageContext);

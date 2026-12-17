@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { Item } from '../App';
-import { Search, FileCode, FileText, Link as LinkIcon, Languages, Cpu, Image as ImageIcon, LayoutTemplate } from 'lucide-react';
+import { Search, FileCode, FileText, Link as LinkIcon, Languages, Image as ImageIcon, LayoutTemplate, PenTool } from 'lucide-react';
 import { useLanguage } from '../LanguageContext';
 import { parseNameColor } from '../utils';
 
@@ -13,10 +13,8 @@ interface CommandPaletteProps {
 export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps) {
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
-  const [selection, setSelection] = useState({ query: '', index: 0 });
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const selectedIndex = selection.query === query ? selection.index : 0;
-  const setSelectedIndex = (index: number) => setSelection({ query, index });
 
   const filteredItems = items.filter(item => {
     const { name } = parseNameColor(item.name);
@@ -29,14 +27,13 @@ export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') onClose();
-    if (filteredItems.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex((selectedIndex + 1) % filteredItems.length);
+      setSelectedIndex(prev => (prev + 1) % filteredItems.length);
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setSelectedIndex((selectedIndex - 1 + filteredItems.length) % filteredItems.length);
+      setSelectedIndex(prev => (prev - 1 + filteredItems.length) % filteredItems.length);
     }
     if (e.key === 'Enter' && filteredItems[selectedIndex]) {
       e.preventDefault();
@@ -51,7 +48,7 @@ export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps
       case 'link': return <LinkIcon className="w-4 h-4 text-emerald-500" />;
       case 'translation': return <Languages className="w-4 h-4 text-purple-500" />;
       case 'image': return <ImageIcon className="w-4 h-4 text-cyan-500" />;
-      case 'studio': return <Cpu className="w-4 h-4 text-indigo-500" />;
+      case 'calligraphy': return <PenTool className="w-4 h-4 text-amber-500" />;
       case 'html_app': return <LayoutTemplate className="w-4 h-4 text-orange-500" />;
       default: return <FileText className="w-4 h-4" />;
     }
@@ -69,7 +66,10 @@ export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps
             ref={inputRef}
             type="text"
             value={query}
-            onChange={e => setQuery(e.target.value)}
+            onChange={e => {
+              setQuery(e.target.value);
+              setSelectedIndex(0);
+            }}
             onKeyDown={handleKeyDown}
             placeholder={t('searchCmd')}
             className="flex-1 bg-transparent border-none focus:outline-none px-3 text-slate-800 placeholder:text-slate-400 text-lg"
@@ -101,7 +101,7 @@ export function CommandPalette({ items, onClose, onSelect }: CommandPaletteProps
                     </div>
                     <span className="font-medium" style={{ color: color || undefined }}>{name}</span>
                     <span className="mr-auto text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
-                      {item.type === 'html_app' ? 'تطبيق/موقع' : item.type === 'studio' ? 'استوديو' : item.type === 'image' ? 'صور' : t(item.type)}
+                      {item.type === 'html_app' ? 'تطبيق/موقع' : item.type === 'calligraphy' ? 'خط عربي' : item.type === 'image' ? 'صور' : (item.type === 'code' || item.type === 'note' || item.type === 'link' || item.type === 'translation') ? t(item.type) : item.type}
                     </span>
                   </div>
                 );

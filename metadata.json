@@ -1,0 +1,8 @@
+{
+  "name": "Aly Dashboard",
+  "description": "Personal dashboard for bookmarks, notes, code snippets, image tools, and web apps.",
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ],
+  "permissions": []
+}

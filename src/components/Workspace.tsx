@@ -1,7 +1,8 @@
+import { useCallback } from 'react';
 import type { Item } from '../App';
 import { CodeEditor, NotesEditor, LinkViewer, TranslationViewer, HtmlAppViewer } from './Editors';
 import { BackgroundRemoverViewer } from './ImageEditor';
-import { AIStockStudioViewer } from './AIStockStudio';
+import { CalligraphyStudio } from './CalligraphyStudio';
 import { useLanguage } from '../LanguageContext';
 import { parseNameColor } from '../utils';
 
@@ -11,10 +12,18 @@ interface WorkspaceProps {
   isUnlocked: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  isCloudSynced?: boolean;
 }
 
-export function Workspace({ activeItem, onUpdateItem, isUnlocked, isFullscreen, onToggleFullscreen }: WorkspaceProps) {
+export function Workspace({ activeItem, onUpdateItem, isUnlocked, isFullscreen, onToggleFullscreen, isCloudSynced = true }: WorkspaceProps) {
   const { t } = useLanguage();
+
+  const activeItemId = activeItem?.id;
+  const handleSave = useCallback((content: string) => {
+    if (activeItemId) {
+      onUpdateItem(activeItemId, { content });
+    }
+  }, [activeItemId, onUpdateItem]);
 
   if (!activeItem) {
     return (
@@ -34,12 +43,8 @@ export function Workspace({ activeItem, onUpdateItem, isUnlocked, isFullscreen, 
     );
   }
 
-  const handleSave = (content: string) => {
-    onUpdateItem(activeItem.id, { content });
-  };
-
   const { name } = parseNameColor(activeItem.name);
-  const showHeader = !isFullscreen && activeItem.type !== 'code' && activeItem.type !== 'image' && activeItem.type !== 'studio' && activeItem.type !== 'html_app';
+  const showHeader = !isFullscreen && activeItem.type !== 'code' && activeItem.type !== 'image' && activeItem.type !== 'html_app' && activeItem.type !== 'calligraphy';
 
   return (
     <div className="flex-1 flex flex-col h-full bg-white relative">
@@ -47,9 +52,9 @@ export function Workspace({ activeItem, onUpdateItem, isUnlocked, isFullscreen, 
         <header className="h-12 border-b border-slate-200 flex items-center px-4 shrink-0 bg-white shadow-sm z-10">
           <span className="text-base font-bold text-primary px-2 py-1">{name}</span>
           <div className="mr-auto flex items-center gap-3">
-            <span className="text-[10px] text-slate-400 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              {t('saved')}
+            <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full font-bold flex items-center gap-1.5 shadow-xs">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              {isCloudSynced ? 'متزامن أونلاين' : t('saved')}
             </span>
           </div>
         </header>
@@ -58,6 +63,7 @@ export function Workspace({ activeItem, onUpdateItem, isUnlocked, isFullscreen, 
       <div className="flex-1 overflow-hidden relative bg-slate-50/30">
         {activeItem.type === 'code' && (
           <CodeEditor 
+            key={activeItem.id}
             content={activeItem.content} 
             onSave={handleSave} 
             isFullscreen={isFullscreen} 
@@ -65,22 +71,57 @@ export function Workspace({ activeItem, onUpdateItem, isUnlocked, isFullscreen, 
           />
         )}
         {activeItem.type === 'note' && (
-          <NotesEditor content={activeItem.content} onSave={handleSave} isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+          <NotesEditor 
+            key={activeItem.id}
+            content={activeItem.content} 
+            onSave={handleSave} 
+            isFullscreen={isFullscreen} 
+            onToggleFullscreen={onToggleFullscreen} 
+          />
         )}
         {activeItem.type === 'link' && (
-          <LinkViewer content={activeItem.content} onSave={handleSave} isUnlocked={isUnlocked} isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+          <LinkViewer 
+            key={activeItem.id}
+            content={activeItem.content} 
+            onSave={handleSave} 
+            isUnlocked={isUnlocked} 
+            isFullscreen={isFullscreen} 
+            onToggleFullscreen={onToggleFullscreen} 
+          />
         )}
         {activeItem.type === 'translation' && (
-          <TranslationViewer content={activeItem.content} onSave={handleSave} isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+          <TranslationViewer 
+            key={activeItem.id}
+            content={activeItem.content} 
+            onSave={handleSave} 
+            isFullscreen={isFullscreen} 
+            onToggleFullscreen={onToggleFullscreen} 
+          />
         )}
         {activeItem.type === 'image' && (
-          <BackgroundRemoverViewer content={activeItem.content} onSave={handleSave} isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+          <BackgroundRemoverViewer 
+            key={activeItem.id}
+            content={activeItem.content} 
+            onSave={handleSave} 
+            isFullscreen={isFullscreen} 
+            onToggleFullscreen={onToggleFullscreen} 
+          />
         )}
-        {activeItem.type === 'studio' && (
-          <AIStockStudioViewer isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+        {activeItem.type === 'calligraphy' && (
+          <CalligraphyStudio 
+            key={activeItem.id}
+            isFullscreen={isFullscreen} 
+            onToggleFullscreen={onToggleFullscreen} 
+          />
         )}
         {activeItem.type === 'html_app' && (
-          <HtmlAppViewer content={activeItem.content} isFullscreen={isFullscreen} onToggleFullscreen={onToggleFullscreen} />
+          <HtmlAppViewer 
+            key={activeItem.id}
+            content={activeItem.content} 
+            onSave={handleSave}
+            isFullscreen={isFullscreen} 
+            onToggleFullscreen={onToggleFullscreen} 
+          />
         )}
       </div>
     </div>

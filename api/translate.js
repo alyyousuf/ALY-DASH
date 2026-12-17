@@ -1,5 +1,3 @@
-import { authenticateRequest } from './_supabase.js';
-
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -8,8 +6,6 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') return res.status(405).end();
   
-  if (!await authenticateRequest(req, res)) return;
-
   const { text, from = 'ar', to = 'en' } = req.body;
   if (!text) return res.status(400).json({ error: 'Missing text' });
 

@@ -3,89 +3,106 @@ import { Sidebar } from './components/Sidebar';
 import { Workspace } from './components/Workspace';
 import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal } from './components/SettingsModal';
-import { AuthScreen } from './components/AuthScreen';
+import { PasswordModal } from './components/PasswordModal';
 import { Loader2 } from 'lucide-react';
 import { useLanguage } from './LanguageContext';
-import { supabase } from './supabase';
-import { deleteCategory, listCategories, listItems, updateCategory, updateItem } from './data';
-import type { Session } from '@supabase/supabase-js';
+import { 
+  getLocalCategories, 
+  saveLocalCategories, 
+  getLocalItems, 
+  saveLocalItems, 
+  safeFetchJson,
+  getApiBaseUrl
+} from './utils/storage';
+import { initGeminiAutoWiring } from './utils/gemini';
 
 export type Category = { id: string; name: string; order_index: number };
-export type Item = { id: string; category_id: string; name: string; type: 'code' | 'note' | 'link' | 'translation' | 'image' | 'studio' | 'html_app'; content: string; order_index: number };
+export type Item = { id: string; category_id: string; name: string; type: 'code' | 'note' | 'link' | 'translation' | 'image' | 'html_app' | 'calligraphy'; content: string; order_index: number };
 
 export default function App() {
-  const { lang, t } = useLanguage();
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
-  const [activeItem, setActiveItem] = useState<Item | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [dataError, setDataError] = useState(false);
-  const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [isGuest, setIsGuest] = useState(false);
+  const { lang } = useLanguage();
+  const [categories, setCategories] = useState<Category[]>(() => getLocalCategories());
+  const [items, setItems] = useState<Item[]>(() => getLocalItems());
+  const [activeItem, setActiveItem] = useState<Item | null>(() => {
+    const localItems = getLocalItems();
+    const lastActiveId = localStorage.getItem('aly_active_item_id');
+    if (lastActiveId) {
+      const found = localItems.find(i => i.id === lastActiveId);
+      if (found) return found;
+    }
+    return localItems[0] || null;
+  });
+
+  const handleSelectItem = useCallback((item: Item | null) => {
+    setActiveItem(item);
+    if (item?.id) {
+      localStorage.setItem('aly_active_item_id', item.id);
+    } else {
+      localStorage.removeItem('aly_active_item_id');
+    }
+  }, []);
+
+  const [loading, setLoading] = useState(false);
+  const [isCloudSynced, setIsCloudSynced] = useState(true);
   const [isCommandOpen, setIsCommandOpen] = useState(false);
+  const [isUnlocked, setIsUnlocked] = useState(false);
   
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarPinned, setIsSidebarPinned] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const fetchData = useCallback(async () => {
-    if (!session) {
-      setCategories([]);
-      setItems([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setDataError(false);
-    try {
-      const [cats, itms] = await Promise.all([listCategories(), listItems()]);
-      setCategories(cats || []);
-      setItems(itms || []);
-    } catch (error) {
-      console.error('Error fetching data:', error);
-      setDataError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [session]);
-
   useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (active) {
-        setSession(nextSession);
-        setAuthReady(true);
+    let ignore = false;
+
+    // 1. Initialize Gemini API auto-wiring immediately for all tools & projects
+    initGeminiAutoWiring(getApiBaseUrl()).catch(() => {});
+
+    // 2. Online Synchronizer: Queries the cloud database and syncs state across all devices
+    const performSync = async () => {
+      try {
+        const [cats, itms] = await Promise.all([
+          safeFetchJson<Category[]>('/api/categories'),
+          safeFetchJson<Item[]>('/api/items')
+        ]);
+
+        if (ignore) return;
+
+        if (cats && Array.isArray(cats) && cats.length > 0) {
+          setCategories(cats);
+          saveLocalCategories(cats);
+        }
+        if (itms && Array.isArray(itms) && itms.length > 0) {
+          setItems(itms);
+          saveLocalItems(itms);
+          setActiveItem(prev => {
+            if (!prev) return itms[0] || null;
+            const updatedCurrent = itms.find(i => i.id === prev.id);
+            return updatedCurrent || prev;
+          });
+        }
+        setIsCloudSynced(true);
+      } catch {
+        // Offline fallback
+      } finally {
+        if (!ignore) setLoading(false);
       }
-    });
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (error) console.error('Error restoring authentication:', error);
-      setSession(data.session);
-      setAuthReady(true);
-    });
-    return () => {
-      active = false;
-      subscription.unsubscribe();
     };
-  }, []);
 
-  useEffect(() => {
-    if (session) void fetchData();
-    else {
-      setCategories([]);
-      setItems([]);
-      setActiveItem(null);
-      setDataError(false);
-      setLoading(false);
-    }
-  }, [session, fetchData]);
+    void performSync();
 
-  useEffect(() => {
+    // 3. Keep all open tabs and devices continuously synchronized
+    const handleFocus = () => {
+      void performSync();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    const syncInterval = setInterval(() => {
+      void performSync();
+    }, 25000);
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault();
@@ -93,118 +110,130 @@ export default function App() {
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+
+    return () => {
+      ignore = true;
+      window.removeEventListener('focus', handleFocus);
+      clearInterval(syncInterval);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
-  const handleUpdateItem = async (id: string, updates: Partial<Item>) => {
-    if (!session) return;
-    try {
-      setItems(prev => prev.map(item => item.id === id ? { ...item, ...updates } : item));
-      if (activeItem?.id === id) {
-        setActiveItem(prev => prev ? { ...prev, ...updates } : null);
-      }
+  const handleAddCategory = useCallback((newCat: Category) => {
+    setCategories(prev => {
+      const updated = [...prev, newCat];
+      saveLocalCategories(updated);
+      return updated;
+    });
+    safeFetchJson('/api/categories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newCat)
+    }).catch(() => {});
+  }, []);
 
-      await updateItem(id, updates);
-    } catch (error) {
-      console.error('Error updating item:', error);
-      fetchData();
-    }
-  };
+  const handleUpdateCategory = useCallback((id: string, name: string) => {
+    setCategories(prev => {
+      const updated = prev.map(c => c.id === id ? { ...c, name } : c);
+      saveLocalCategories(updated);
+      return updated;
+    });
+    safeFetchJson('/api/categories', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, name })
+    }).catch(() => {});
+  }, []);
 
-  const handleUpdateCategory = async (id: string, name: string) => {
-    if (!session) return;
-    try {
-      setCategories(prev => prev.map(c => c.id === id ? { ...c, name } : c));
-      await updateCategory(id, { name });
-    } catch (error) {
-      console.error('Error updating category:', error);
-      fetchData();
-    }
-  };
+  const handleDeleteCategory = useCallback((id: string) => {
+    setCategories(prev => {
+      const updated = prev.filter(c => c.id !== id);
+      saveLocalCategories(updated);
+      return updated;
+    });
+    setItems(prev => {
+      const updated = prev.filter(i => i.category_id !== id);
+      saveLocalItems(updated);
+      return updated;
+    });
+    setActiveItem(prev => (prev?.category_id === id ? null : prev));
+    safeFetchJson('/api/categories', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    }).catch(() => {});
+  }, []);
 
-  const handleDeleteCategory = async (id: string) => {
-    if (!session) return;
-    try {
-      setCategories(prev => prev.filter(c => c.id !== id));
-      // Optimistically remove items belonging to this category
-      setItems(prev => prev.filter(i => i.category_id !== id));
-      if (activeItem?.category_id === id) setActiveItem(null);
-
-      await deleteCategory(id);
-    } catch (error) {
-      console.error('Error deleting category:', error);
-      fetchData();
-    }
-  };
-
-  const handleReorderCategories = async (newCats: Category[]) => {
-    if (!session) return;
+  const handleReorderCategories = useCallback((newCats: Category[]) => {
     setCategories(newCats);
-    void Promise.all(newCats.map((category, order_index) =>
-      updateCategory(category.id, { order_index })
-    )).catch(error => {
-      console.error('Error reordering categories:', error);
-      void fetchData();
-    });
-  };
+    saveLocalCategories(newCats);
+    Promise.all(newCats.map((c, i) => 
+      safeFetchJson('/api/categories', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: c.id, order_index: i })
+      }).catch(() => {})
+    ));
+  }, []);
 
-  const handleReorderItems = async (newItems: Item[]) => {
-    if (!session) return;
+  const handleAddItem = useCallback((newItem: Item) => {
+    setItems(prev => {
+      const updated = [...prev, newItem];
+      saveLocalItems(updated);
+      return updated;
+    });
+    handleSelectItem(newItem);
+    safeFetchJson('/api/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newItem)
+    }).catch(() => {});
+  }, [handleSelectItem]);
+
+  const handleUpdateItem = useCallback((id: string, updates: Partial<Item>) => {
+    setItems(prev => {
+      const updated = prev.map(item => item.id === id ? { ...item, ...updates } : item);
+      saveLocalItems(updated);
+      return updated;
+    });
+    setActiveItem(prev => (prev?.id === id ? { ...prev, ...updates } : prev));
+    safeFetchJson('/api/items', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, ...updates })
+    }).catch(() => {});
+  }, []);
+
+  const handleDeleteItem = useCallback((id: string) => {
+    setItems(prev => {
+      const updated = prev.filter(i => i.id !== id);
+      saveLocalItems(updated);
+      return updated;
+    });
+    setActiveItem(prev => (prev?.id === id ? null : prev));
+    safeFetchJson('/api/items', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    }).catch(() => {});
+  }, []);
+
+  const handleReorderItems = useCallback((newItems: Item[]) => {
     setItems(newItems);
-    void Promise.all(newItems.map((item, order_index) =>
-      updateItem(item.id, { order_index })
-    )).catch(error => {
-      console.error('Error reordering items:', error);
-      void fetchData();
-    });
-  };
-
-  const handleSignOut = async () => {
-    if (!supabase) return;
-    const { error } = await supabase.auth.signOut();
-    if (error) console.error('Error signing out:', error);
-  };
-
-  if (!supabase) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-center" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-        {t('configureSupabase')}
-      </div>
-    );
-  }
-
-  if (!authReady) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!session && !isGuest) {
-    return (
-      <AuthScreen onSkip={() => {
-        setIsGuest(true);
-        setLoading(false);
-      }} />
-    );
-  }
+    saveLocalItems(newItems);
+    Promise.all(newItems.map((item, i) => 
+      safeFetchJson('/api/items', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, order_index: i })
+      }).catch(() => {})
+    ));
+  }, []);
 
   if (loading) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (dataError) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 p-6 text-center" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-        <p role="alert" className="text-slate-700">{t('loadDataFailed')}</p>
-        <button onClick={() => { void fetchData(); }} className="rounded-lg bg-primary px-5 py-2 font-bold text-white">
-          {t('retry')}
-        </button>
       </div>
     );
   }
@@ -224,12 +253,11 @@ export default function App() {
             categories={categories} 
             items={items} 
             activeItem={activeItem}
-            onSelectItem={setActiveItem}
-            onRefresh={fetchData}
-            isUnlocked={Boolean(session)}
+            onSelectItem={handleSelectItem}
+            isUnlocked={isUnlocked}
             onLockToggle={() => {
-              if (session) void handleSignOut();
-              else setIsGuest(false);
+              if (isUnlocked) setIsUnlocked(false);
+              else setIsPasswordModalOpen(true);
             }}
             isPinned={isSidebarPinned}
             setIsPinned={setIsSidebarPinned}
@@ -238,6 +266,9 @@ export default function App() {
             onOpenSettings={() => setIsSettingsOpen(true)}
             onReorderCategories={handleReorderCategories}
             onReorderItems={handleReorderItems}
+            onAddCategory={handleAddCategory}
+            onAddItem={handleAddItem}
+            onDeleteItem={handleDeleteItem}
           />
           {!isSidebarPinned && (
             <div className={`w-3 h-full bg-secondary cursor-pointer ${lang === 'ar' ? 'border-l' : 'border-r'} border-primary-light flex items-center justify-center hover:bg-secondary-light transition-colors`} title="إظهار لوحة التحكم">
@@ -248,18 +279,13 @@ export default function App() {
       )}
 
       <main className={`flex-1 flex flex-col min-w-0 bg-white z-10 transition-all duration-300 h-full ${!isFullscreen && !isSidebarPinned ? (lang === 'ar' ? 'mr-3' : 'ml-3') : ''}`}>
-        {isGuest && (
-          <div role="status" className="flex items-center justify-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
-            <span>{t('guestModeNotice')}</span>
-            <button onClick={() => setIsGuest(false)} className="font-bold underline">{t('signIn')}</button>
-          </div>
-        )}
         <Workspace 
           activeItem={activeItem} 
           onUpdateItem={handleUpdateItem}
-          isUnlocked={Boolean(session)}
+          isUnlocked={isUnlocked}
           isFullscreen={isFullscreen}
           onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
+          isCloudSynced={isCloudSynced}
         />
       </main>
 
@@ -268,13 +294,22 @@ export default function App() {
           items={items} 
           onClose={() => setIsCommandOpen(false)} 
           onSelect={(item) => {
-            setActiveItem(item);
+            handleSelectItem(item);
             setIsCommandOpen(false);
           }} 
         />
       )}
 
       {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
+      {isPasswordModalOpen && (
+        <PasswordModal 
+          onClose={() => setIsPasswordModalOpen(false)} 
+          onSuccess={() => {
+            setIsUnlocked(true);
+            setIsPasswordModalOpen(false);
+          }} 
+        />
+      )}
     </div>
   );
 }

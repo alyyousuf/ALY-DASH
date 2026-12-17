@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Code2, List, ExternalLink, RefreshCw, Maximize, Minimize, Image as ImageIcon, Plus, X, Languages, Loader2 } from 'lucide-react';
+import JSZip from 'jszip';
 import { useLanguage } from '../LanguageContext';
-import { translateText } from '../translation';
+import { injectGeminiApiIntoHtml } from '../utils/gemini';
 
 // --- Code Editor ---
 export function CodeEditor({ content, onSave, isFullscreen, onToggleFullscreen }: { content: string, onSave: (c: string) => void, isFullscreen: boolean, onToggleFullscreen: () => void }) {
@@ -9,14 +10,16 @@ export function CodeEditor({ content, onSave, isFullscreen, onToggleFullscreen }
   const [localContent, setLocalContent] = useState(content);
   const [showSourceModal, setShowSourceModal] = useState(false);
 
-  useEffect(() => { setLocalContent(content); }, [content]);
+  const handleSourceChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setLocalContent(val);
+    onSave(val);
+  };
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (localContent !== content) onSave(localContent);
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [localContent, content, onSave]);
+  const handleSaveModal = () => {
+    onSave(localContent);
+    setShowSourceModal(false);
+  };
 
   return (
     <div className="flex flex-col h-full relative group">
@@ -31,10 +34,10 @@ export function CodeEditor({ content, onSave, isFullscreen, onToggleFullscreen }
 
       <div className="flex-1 bg-white relative">
         <iframe
-          srcDoc={localContent}
+          srcDoc={injectGeminiApiIntoHtml(localContent)}
           className="w-full h-full border-none absolute inset-0 bg-white"
           title="preview"
-          sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"
         />
       </div>
 
@@ -50,13 +53,14 @@ export function CodeEditor({ content, onSave, isFullscreen, onToggleFullscreen }
             <div className="flex-1 relative bg-slate-900 flex flex-col">
               <textarea 
                 value={localContent} 
-                onChange={e => setLocalContent(e.target.value)}
+                onChange={handleSourceChange}
                 className="flex-1 w-full bg-transparent text-emerald-400 p-4 font-mono text-sm focus:outline-none resize-none" 
                 dir="ltr" 
                 spellCheck={false}
               />
               <div className="p-4 border-t border-slate-800 flex justify-end gap-2 bg-slate-900/50">
                 <button onClick={() => { navigator.clipboard.writeText(localContent); alert(t('copied')); }} className="bg-slate-800 text-white px-4 py-2 rounded shadow-lg text-sm font-bold hover:bg-slate-700 transition-colors">{t('copyCode')}</button>
+                <button onClick={handleSaveModal} className="bg-emerald-600 text-white px-5 py-2 rounded shadow-lg text-sm font-bold hover:bg-emerald-500 transition-colors">حفظ التعديلات</button>
                 <button onClick={() => setShowSourceModal(false)} className="bg-secondary text-primary px-6 py-2 rounded shadow-lg text-sm font-bold hover:bg-secondary-light transition-colors">{t('close')}</button>
               </div>
             </div>
@@ -80,10 +84,14 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
   const [bgColor, setBgColor] = useState('#0d1f1f');
   const [textColor, setTextColor] = useState('#ffffff');
   const editorRef = useRef<HTMLDivElement>(null);
-  const onSaveRef = useRef(onSave);
 
-  useEffect(() => { onSaveRef.current = onSave; }, [onSave]);
-  useEffect(() => { onSaveRef.current(JSON.stringify(tabs)); }, [tabs]);
+  const updateTabsAndSave = (updater: (prev: NoteTab[]) => NoteTab[]) => {
+    setTabs(prev => {
+      const next = updater(prev);
+      onSave(JSON.stringify(next));
+      return next;
+    });
+  };
 
   const activeTab = tabs.find(t => t.id === activeTabId);
 
@@ -96,8 +104,16 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
   const handleInput = () => {
     if (editorRef.current) {
       const html = editorRef.current.innerHTML;
-      setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, html } : t));
+      updateTabsAndSave(prev => prev.map(t => t.id === activeTabId ? { ...t, html } : t));
     }
+  };
+
+  const switchTab = (newId: string) => {
+    if (editorRef.current && activeTabId) {
+      const html = editorRef.current.innerHTML;
+      updateTabsAndSave(prev => prev.map(t => t.id === activeTabId ? { ...t, html } : t));
+    }
+    setActiveTabId(newId);
   };
 
   const exec = (cmd: string, val?: string) => { document.execCommand(cmd, false, val); editorRef.current?.focus(); handleInput(); };
@@ -132,18 +148,26 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
     const toLang = isArabic ? 'en' : 'ar';
 
     try {
-      const translatedText = await translateText(text, fromLang, toLang);
-      document.execCommand('insertText', false, translatedText);
-      handleInput();
-    } catch (error) {
-      console.error('Error translating note selection:', error);
+      const res = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, from: fromLang, to: toLang })
+      });
+      const data = await res.json();
+      if (data.translatedText) {
+        document.execCommand('insertText', false, data.translatedText);
+        handleInput();
+      } else {
+        alert(t('translationError'));
+      }
+    } catch {
       alert(t('translationFailed'));
     }
   };
 
   const addTab = () => {
     const newTab = { id: Date.now().toString(), title: t('newTab'), html: `<h2 style="color:#03A678;">${t('newTab')}</h2><p>${t('startTyping')}</p>` };
-    setTabs([...tabs, newTab]);
+    updateTabsAndSave(prev => [...prev, newTab]);
     setActiveTabId(newTab.id);
   };
 
@@ -151,9 +175,11 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
     e.stopPropagation();
     if (tabs.length === 1) return alert(t('lastTabError'));
     if (confirm(t('deleteTabConfirm'))) {
-      const newTabs = tabs.filter(t => t.id !== id);
-      setTabs(newTabs);
-      if (activeTabId === id) setActiveTabId(newTabs[0].id);
+      updateTabsAndSave(prev => {
+        const newTabs = prev.filter(t => t.id !== id);
+        if (activeTabId === id && newTabs.length > 0) setActiveTabId(newTabs[0].id);
+        return newTabs;
+      });
     }
   };
 
@@ -169,9 +195,9 @@ export function NotesEditor({ content, onSave, isFullscreen, onToggleFullscreen 
         <>
           <div className="flex bg-slate-950 p-2 gap-1 overflow-x-auto border-b border-slate-800 custom-scrollbar items-end h-12">
             {tabs.map(t => (
-              <div key={t.id} onClick={() => setActiveTabId(t.id)} className={`group flex items-center gap-2 px-4 py-2 rounded-t-lg cursor-pointer transition-all ${activeTabId === t.id ? 'bg-slate-800 text-white font-bold border-b-2 border-emerald-500 shadow-sm' : 'bg-slate-900 text-slate-400 hover:bg-slate-800/80 hover:text-slate-200'}`}>
+              <div key={t.id} onClick={() => switchTab(t.id)} className={`group flex items-center gap-2 px-4 py-2 rounded-t-lg cursor-pointer transition-all ${activeTabId === t.id ? 'bg-slate-800 text-white font-bold border-b-2 border-emerald-500 shadow-sm' : 'bg-slate-900 text-slate-400 hover:bg-slate-800/80 hover:text-slate-200'}`}>
                 {activeTabId === t.id ? (
-                  <input type="text" value={t.title} onChange={e => setTabs(prev => prev.map(pt => pt.id === t.id ? { ...pt, title: e.target.value } : pt))} className="bg-transparent border-none focus:outline-none w-24 text-sm font-bold text-white placeholder-slate-500" />
+                  <input type="text" value={t.title} onChange={e => updateTabsAndSave(prev => prev.map(pt => pt.id === t.id ? { ...pt, title: e.target.value } : pt))} className="bg-transparent border-none focus:outline-none w-24 text-sm font-bold text-white placeholder-slate-500" />
                 ) : ( <span className="text-sm">{t.title}</span> )}
                 {tabs.length > 1 && (
                   <button onClick={(e) => deleteNoteTab(e, t.id)} className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-colors"><X className="w-3.5 h-3.5" /></button>
@@ -270,14 +296,21 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
     catch { return [{ id: '1', title: t('tab1'), url: content || '' }]; }
   });
   const [activeTabId, setActiveTabId] = useState(tabs[0]?.id);
-  const [urlInput, setUrlInput] = useState<{ tabId: string | undefined; value: string }>();
-
   const activeTab = tabs.find(t => t.id === activeTabId);
-  const inputUrl = urlInput?.tabId === activeTabId ? urlInput.value : activeTab?.url || '';
-  const onSaveRef = useRef(onSave);
+  const [inputUrl, setInputUrl] = useState(() => tabs[0]?.url || '');
 
-  useEffect(() => { onSaveRef.current = onSave; }, [onSave]);
-  useEffect(() => { onSaveRef.current(JSON.stringify(tabs)); }, [tabs]);
+  const updateTabsAndSave = useCallback((updater: (prev: LinkTab[]) => LinkTab[]) => {
+    setTabs(prev => {
+      const next = updater(prev);
+      onSave(JSON.stringify(next));
+      return next;
+    });
+  }, [onSave]);
+
+  const selectTab = (t: LinkTab) => {
+    setActiveTabId(t.id);
+    setInputUrl(t.url || '');
+  };
 
   const handleLoad = (e: React.FormEvent) => {
     e.preventDefault();
@@ -285,40 +318,47 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
     if (finalUrl && !finalUrl.startsWith('http://') && !finalUrl.startsWith('https://')) {
       finalUrl = 'https://' + finalUrl;
     }
-    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, url: finalUrl, title: finalUrl.replace(/^https?:\/\//, '').split('/')[0] || 'New Site' } : t));
+    updateTabsAndSave(prev => prev.map(t => t.id === activeTabId ? { ...t, url: finalUrl, title: finalUrl.replace(/^https?:\/\//, '').split('/')[0] || 'New Site' } : t));
   };
 
   const addTab = () => {
     const newTab = { id: Date.now().toString(), title: t('newTab'), url: '' };
-    setTabs([...tabs, newTab]);
+    updateTabsAndSave(prev => [...prev, newTab]);
     setActiveTabId(newTab.id);
+    setInputUrl('');
   };
 
   const deleteTab = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (tabs.length === 1) return;
-    const newTabs = tabs.filter(t => t.id !== id);
-    setTabs(newTabs);
-    if (activeTabId === id) setActiveTabId(newTabs[0].id);
+    updateTabsAndSave(prev => {
+      const newTabs = prev.filter(t => t.id !== id);
+      if (activeTabId === id && newTabs.length > 0) {
+        setActiveTabId(newTabs[0].id);
+        setInputUrl(newTabs[0].url || '');
+      }
+      return newTabs;
+    });
   };
 
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
       if (e.data?.type === 'open_new_link_tab' && e.data.url) {
-        setTabs(prev => {
-          const newTab = { 
-            id: Date.now().toString(), 
-            title: e.data.url.replace(/^https?:\/\//, '').split('/')[0] || 'New Site', 
-            url: e.data.url 
-          };
-          setActiveTabId(newTab.id);
-          return [...prev, newTab];
-        });
+        const newTab = { 
+          id: Date.now().toString(), 
+          title: e.data.url.replace(/^https?:\/\//, '').split('/')[0] || 'New Site', 
+          url: e.data.url 
+        };
+        updateTabsAndSave(prev => [...prev, newTab]);
+        setActiveTabId(newTab.id);
+        setInputUrl(newTab.url);
       }
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [t]);
+  }, [updateTabsAndSave]);
+
+  const proxyUrl = activeTab?.url ? `/api/proxy?url=${encodeURIComponent(activeTab.url)}` : '';
 
   return (
     <div className="flex flex-col h-full bg-slate-100 relative">
@@ -331,7 +371,7 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
       {!isFullscreen && (
         <div className="flex bg-slate-200 p-1.5 gap-1 overflow-x-auto custom-scrollbar">
           {tabs.map(t => (
-            <div key={t.id} onClick={() => setActiveTabId(t.id)} className={`group flex items-center gap-2 px-3 py-1.5 rounded-md cursor-pointer transition-colors min-w-[120px] max-w-[200px] border border-transparent ${activeTabId === t.id ? 'bg-white shadow-sm border-slate-300 text-primary' : 'hover:bg-slate-300 text-slate-600'}`}>
+            <div key={t.id} onClick={() => selectTab(t)} className={`group flex items-center gap-2 px-3 py-1.5 rounded-md cursor-pointer transition-colors min-w-[120px] max-w-[200px] border border-transparent ${activeTabId === t.id ? 'bg-white shadow-sm border-slate-300 text-primary' : 'hover:bg-slate-300 text-slate-600'}`}>
               <div className="w-3 h-3 rounded-full bg-slate-200 shrink-0 flex items-center justify-center"><ExternalLink className="w-2 h-2 text-slate-400" /></div>
               <span className="text-xs truncate flex-1" dir="ltr">{t.title}</span>
               {tabs.length > 1 && (
@@ -351,7 +391,7 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
           <input
             type="text"
             value={inputUrl}
-            onChange={e => setUrlInput({ tabId: activeTabId, value: e.target.value })}
+            onChange={e => setInputUrl(e.target.value)}
             placeholder={t('linkPlaceholder')}
             className="flex-1 bg-slate-100 border border-slate-200 rounded-full px-4 py-1.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-secondary/50 focus:border-secondary transition-all text-left"
             dir="ltr"
@@ -364,8 +404,8 @@ export function LinkViewer({ content, onSave, isFullscreen, onToggleFullscreen }
       )}
 
       <div className="flex-1 relative bg-white">
-        {activeTab?.url ? (
-          <iframe src={activeTab.url} className="w-full h-full border-none absolute inset-0 bg-white" title="link-viewer" sandbox="allow-scripts allow-forms allow-popups" />
+        {proxyUrl ? (
+          <iframe src={proxyUrl} className="w-full h-full border-none absolute inset-0 bg-white" title="link-viewer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" />
         ) : (
           <div className="flex h-full items-center justify-center text-slate-400 text-sm">{t('enterLink')}</div>
         )}
@@ -387,15 +427,10 @@ export function TranslationViewer({ content, onSave, isFullscreen, onToggleFulls
     if (!source.trim()) return;
     setLoading(true);
     try {
-      const result = await translateText(source, fromLang, toLang);
-      setTranslated(result);
-      onSave(source);
-    } catch (error) {
-      console.error('Error translating text:', error);
-      alert(t('translationError'));
-    } finally {
-      setLoading(false);
-    }
+      const res = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: source, from: fromLang, to: toLang }) });
+      const data = await res.json();
+      if (data.translatedText) { setTranslated(data.translatedText); onSave(source); }
+    } catch { alert(t('translationError')); } finally { setLoading(false); }
   };
 
   return (
@@ -441,8 +476,11 @@ export function TranslationViewer({ content, onSave, isFullscreen, onToggleFulls
 }
 
 // --- HTML App Viewer ---
-export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { content: string, isFullscreen: boolean, onToggleFullscreen: () => void }) {
+export function HtmlAppViewer({ content, onSave, isFullscreen, onToggleFullscreen }: { content: string, onSave?: (c: string) => void, isFullscreen: boolean, onToggleFullscreen: () => void }) {
+  const { t } = useLanguage();
   const [srcDoc, setSrcDoc] = useState('');
+  const [editableDoc, setEditableDoc] = useState('');
+  const [isEditOpen, setIsEditOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -450,6 +488,7 @@ export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { c
       try {
         if (!content) {
           setSrcDoc('');
+          setEditableDoc('');
           setLoading(false);
           return;
         }
@@ -457,20 +496,27 @@ export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { c
         const parsed = JSON.parse(content);
         if (parsed.type === 'html') {
           setSrcDoc(parsed.data);
+          setEditableDoc(parsed.data);
           setLoading(false);
         } else if (parsed.type === 'zip') {
-          const { default: JSZip } = await import('jszip');
           const zip = await JSZip.loadAsync(parsed.data, { base64: true });
           let indexHtml = '';
           const files: Record<string, string> = {};
           
+          interface ZipEntry {
+            dir: boolean;
+            async(type: 'blob'): Promise<Blob>;
+            async(type: 'text'): Promise<string>;
+          }
+
           for (const [path, file] of Object.entries(zip.files)) {
-            if (file.dir) continue;
-            const blob = await file.async('blob');
+            const entry = file as ZipEntry;
+            if (entry.dir) continue;
+            const blob = await entry.async('blob');
             const url = URL.createObjectURL(blob);
             files[path] = url;
             if ((path === 'index.html' || path.endsWith('/index.html')) && !indexHtml) {
-              indexHtml = await file.async('text');
+              indexHtml = await entry.async('text');
             }
           }
           
@@ -482,24 +528,38 @@ export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { c
               indexHtml = indexHtml.replace(regex, `$1${url}$1`);
             }
             setSrcDoc(indexHtml);
+            setEditableDoc(indexHtml);
           } else {
             setSrcDoc('<h1>لم يتم العثور على index.html في الملف المضغوط</h1>');
+            setEditableDoc('');
           }
           setLoading(false);
         }
-      } catch (error) {
-        console.error('Error loading HTML app:', error);
+      } catch (e) {
+        console.error(e);
         setSrcDoc('<h1>حدث خطأ في عرض الملف</h1>');
+        setEditableDoc('');
         setLoading(false);
       }
     };
     loadContent();
   }, [content]);
 
+  const handleSaveApp = () => {
+    setSrcDoc(editableDoc);
+    if (onSave) {
+      onSave(JSON.stringify({ type: 'html', data: editableDoc }));
+    }
+    setIsEditOpen(false);
+  };
+
   return (
     <div className="flex flex-col h-full relative group bg-white">
       <div className="absolute top-4 right-4 z-50 flex items-center gap-1 p-1 bg-slate-900/60 backdrop-blur-md text-white rounded-lg shadow-lg border border-white/10 opacity-40 hover:opacity-100 transition-opacity">
-        <button onClick={onToggleFullscreen} className="p-2 hover:bg-white/20 rounded-md transition-colors">
+        <button onClick={() => setIsEditOpen(true)} className="p-2 hover:bg-white/20 rounded-md transition-colors" title={t('sourceCode')}>
+          <Code2 className="w-4 h-4" />
+        </button>
+        <button onClick={onToggleFullscreen} className="p-2 hover:bg-white/20 rounded-md transition-colors" title={t('fullscreen')}>
           {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
         </button>
       </div>
@@ -511,11 +571,38 @@ export function HtmlAppViewer({ content, isFullscreen, onToggleFullscreen }: { c
       ) : (
         <div className="flex-1 bg-white relative">
           <iframe
-            srcDoc={srcDoc}
+            srcDoc={injectGeminiApiIntoHtml(srcDoc)}
             className="w-full h-full border-none absolute inset-0 bg-white"
             title="app-preview"
-            sandbox="allow-scripts allow-forms allow-popups allow-downloads allow-modals"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"
           />
+        </div>
+      )}
+
+      {isEditOpen && (
+        <div className="fixed inset-0 bg-primary-dark/80 z-[100] flex items-center justify-center p-4 backdrop-blur-sm" onClick={() => setIsEditOpen(false)}>
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl flex flex-col overflow-hidden border border-slate-200 h-[80vh]" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-3 border-b border-slate-200 bg-slate-50">
+              <div className="flex items-center gap-4">
+                <h3 className="text-primary font-bold flex items-center gap-2"><Code2 className="w-5 h-5"/> تعديل كود / تضمين iFrame</h3>
+              </div>
+              <button onClick={() => setIsEditOpen(false)} className="text-slate-400 hover:text-primary"><X className="w-5 h-5"/></button>
+            </div>
+            <div className="flex-1 relative bg-slate-900 flex flex-col">
+              <textarea 
+                value={editableDoc} 
+                onChange={e => setEditableDoc(e.target.value)}
+                className="flex-1 w-full bg-transparent text-emerald-400 p-4 font-mono text-sm focus:outline-none resize-none" 
+                dir="ltr" 
+                spellCheck={false}
+              />
+              <div className="p-4 border-t border-slate-800 flex justify-end gap-2 bg-slate-900/50">
+                <button onClick={() => { navigator.clipboard.writeText(editableDoc); alert(t('copied')); }} className="bg-slate-800 text-white px-4 py-2 rounded shadow-lg text-sm font-bold hover:bg-slate-700 transition-colors">{t('copyCode')}</button>
+                <button onClick={handleSaveApp} className="bg-emerald-600 text-white px-5 py-2 rounded shadow-lg text-sm font-bold hover:bg-emerald-500 transition-colors">حفظ التعديلات</button>
+                <button onClick={() => setIsEditOpen(false)} className="bg-secondary text-primary px-6 py-2 rounded shadow-lg text-sm font-bold hover:bg-secondary-light transition-colors">{t('close')}</button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

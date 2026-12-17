@@ -1,41 +1,77 @@
 # Aly Dashboard
 
-A React, TypeScript, and Vite dashboard backed by Supabase and deployed as a static site on GitHub Pages.
+Private project workspace with a settings password, local persistence, optional cloud synchronization, and bundled tools such as code, notes, links, image editing, HTML apps, translations, and Arabic calligraphy.
 
-## Requirements
+The platform has no user login. The password unlocks settings and editing controls only. It can be changed from the settings screen after unlocking.
 
-- Node.js 20.19+ or 22.12+
-- A Supabase project
-- A Supabase project with Auth enabled
+This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
-## Local development
+Currently, two official plugins are available:
 
-1. Install dependencies with `npm ci`.
-2. Copy `.env.example` to `.env.local` and set the Supabase project URL and publishable anon key.
-3. Apply the SQL migration in `supabase/migrations`.
-4. In Supabase Auth, disable public sign-ups and create or invite the dashboard owner. Add that user's UUID to `public.dashboard_admins` from the SQL Editor:
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
 
-   ```sql
-   insert into public.dashboard_admins (user_id)
-   values ('<AUTH_USER_UUID>');
-   ```
+## React Compiler
 
-5. Run `npm run dev`.
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
 
-## Checks
+## Expanding the ESLint configuration
 
-- `npm run build` creates the production frontend in `dist`.
-- `npm run lint` runs ESLint.
+If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
 
-## Deploy to GitHub Pages
+```js
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [
+      // Other configs...
 
-The workflow in `.github/workflows/pages.yml` builds and deploys the site when changes are pushed to `main`. In the repository's **Settings → Secrets and variables → Actions → Variables**, add:
+      // Remove tseslint.configs.recommended and replace with this
+      tseslint.configs.recommendedTypeChecked,
+      // Alternatively, use this for stricter rules
+      tseslint.configs.strictTypeChecked,
+      // Optionally, add this for stylistic rules
+      tseslint.configs.stylisticTypeChecked,
 
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_ANON_KEY`
+      // Other configs...
+    ],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.node.json', './tsconfig.app.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+      // other options...
+    },
+  },
+])
+```
 
-Then enable **Settings → Pages → Build and deployment → GitHub Actions**. The project is configured for the repository URL `https://alyyousuf.github.io/ALY-DASH/`. The publishable anon key is intended for browser use; never add a service-role key to the site or repository. Never commit `.env.local`.
+You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
 
-The database migration restricts reads and writes to authenticated users listed in `public.dashboard_admins`. Apply it before using the live dashboard, disable public sign-ups, and provision the admin deliberately. GitHub Pages serves static files only: link previews load directly in an iframe (some websites block embedding), and the `/api` serverless functions in this repository are not deployed on Pages.
+```js
+// eslint.config.js
+import reactX from 'eslint-plugin-react-x'
+import reactDom from 'eslint-plugin-react-dom'
 
-The sign-in screen also offers a guest preview of the interface. Guest mode does not query or modify Supabase data.
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{ts,tsx}'],
+    extends: [
+      // Other configs...
+      // Enable lint rules for React
+      reactX.configs['recommended-typescript'],
+      // Enable lint rules for React DOM
+      reactDom.configs.recommended,
+    ],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.node.json', './tsconfig.app.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+      // other options...
+    },
+  },
+])
+```

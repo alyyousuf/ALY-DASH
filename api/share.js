@@ -1,18 +1,14 @@
-import { authenticateRequest } from './_supabase.js';
+import supabase from './_supabase.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   if (req.method === 'OPTIONS') return res.status(204).end();
-  if (req.method !== 'GET') return res.status(405).end();
 
   const { id } = req.query;
   if (!id) return res.status(400).json({ error: 'Missing id' });
 
   try {
-    const supabase = await authenticateRequest(req, res);
-    if (!supabase) return;
-
     const { data, error } = await supabase
       .from('aly_items')
       .select('*')
@@ -25,7 +21,6 @@ export default async function handler(req, res) {
 
     if (data.type === 'code' || data.type === 'canvas') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Content-Security-Policy', 'sandbox allow-scripts;');
       return res.send(data.content);
     } else if (data.type === 'link' || data.type === 'prototype') {
       // Redirect to the link
@@ -33,7 +28,6 @@ export default async function handler(req, res) {
     } else {
       // For notes, images, etc.
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Content-Security-Policy', 'sandbox allow-scripts;');
       return res.send(`
         <html dir="rtl">
         <head>
